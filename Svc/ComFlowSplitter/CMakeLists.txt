@@ -11,9 +11,25 @@
 ####
 
 register_fprime_library(
+  SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/ComFlowSplitter.cpp"
   AUTOCODER_INPUTS
     "${CMAKE_CURRENT_LIST_DIR}/ComFlowSplitter.fpp"
   DEPENDS
     Fw_Types
     Fw_Buffer
+)
+
+register_fprime_ut(
+  SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/ComFlowSplitterTestMain.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/ComFlowSplitterTester.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/Rules/Rules.cpp"
+  AUTOCODER_INPUTS
+    "${CMAKE_CURRENT_LIST_DIR}/ComFlowSplitter.fpp"
+  DEPENDS
+    Fw_Types
+    Fw_Buffer
+    STest
+  UT_AUTO_HELPERS
 )

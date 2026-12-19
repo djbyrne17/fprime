@@ -182,17 +182,20 @@ counted by the `outComStatusIn` hook.
 | Member | Values | Meaning |
 |---|---|---|
 | `m_table` | `ComFlowSplitter_ModeTable` | Role of each output in each mode, from `configure()` |
+| `m_pacing[m]` | output index | The PACING output of mode `m`, from `m_table` |
 | `m_mode` | `ComFlowSplitterCfg::ComFlowMode` | The mode in effect |
 | `m_pendingMode`, `m_modePending` | mode, `bool` | A commanded mode that waits for the frame out to complete |
 | `m_flow` | `IDLE`, `HOLDING`, `OUT` | No frame; a frame held and sent nowhere; a frame out |
 | `m_frame`, `m_context` | `Fw::Buffer`, `ComCfg::FrameContext` | The frame held or out, as received on `dataIn` |
 | `m_pacer` | output index | The PACING output of the frame out |
 | `m_pacerReturned` | `bool` | The PACING output returned the frame out |
-| `m_pacerStatus`, `m_pacerStatusHeld` | `Fw::Success`, `bool` | The PACING output's status, held until the return |
 | `m_upstreamWaiting` | `bool` | Upstream waits for a start-up or recovery SUCCESS |
 | `m_configured` | `bool` | `configure()` has run |
 | `m_states[i]` | `ComFlowSplitter_OutputState` | `NOT_READY`, `READY`, `BUSY` or `TIMED_OUT`, for every output (Table 3) |
+| `m_awaitReturn[i]`, `m_awaitStatus[i]` | `bool` | Output `i` still owes the return, or the status, of the frame or copy sent to it |
+| `m_earlyStatus[i]` | `Fw::Success` | The status that output `i` sent before its return, held until the return |
 | `m_copies[i]` | `Fw::Buffer` | The copy out to output `i`, if any |
+| `m_framesSent[i]`, `m_framesDropped[i]`, `m_flushesIgnored[i]`, `m_unexpectedStatuses[i]` | `U32` | The counts of Table 1, for each output |
 | `m_timeoutTicks` | `U32` | Ticks counted toward `STATUS_TIMEOUT_TICKS` |
 | `m_requestedMode`, `m_setModeQueued` | atomic | The last `SET_MODE` mode, and whether `setModeInternal` is queued |
 | `m_flushQueued[i]`, `m_schedQueued` | atomic `bool` | Whether `flushInternal(i)` or `schedInternal` is queued |

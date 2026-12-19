@@ -27,13 +27,14 @@ static_assert(static_cast<FwSizeType>(ComFlowSplitter_OutputStates::SERIALIZED_S
 // Component construction and destruction
 // ----------------------------------------------------------------------
 
+// The mode members start at the first ComFlowMode constant: a project override renames the modes
 ComFlowSplitter ::ComFlowSplitter(const char* const compName)
     : ComFlowSplitterComponentBase(compName),
       m_table(),
       m_pacing(),
       m_configured(false),
-      m_mode(ComFlowSplitterCfg::ComFlowMode::MODE_0),
-      m_pendingMode(ComFlowSplitterCfg::ComFlowMode::MODE_0),
+      m_mode(ComFlowSplitterCfg::ComFlowMode().e),
+      m_pendingMode(ComFlowSplitterCfg::ComFlowMode().e),
       m_modePending(false),
       m_flow(FlowState::IDLE),
       m_frame(),
@@ -51,7 +52,7 @@ ComFlowSplitter ::ComFlowSplitter(const char* const compName)
       m_framesDropped(),
       m_flushesIgnored(),
       m_unexpectedStatuses(),
-      m_requestedMode(ComFlowSplitterCfg::ComFlowMode::MODE_0),
+      m_requestedMode(ComFlowSplitterCfg::ComFlowMode().e),
       m_setModeQueued(false),
       m_schedQueued(false),
       m_flushQueued(),

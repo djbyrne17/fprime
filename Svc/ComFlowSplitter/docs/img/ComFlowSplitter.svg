@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="598" height="262" viewBox="-8 -8 598 262">
+<style>
+    text { font-family: Helvetica, Arial, sans-serif; font-size: 11px; font-weight: normal; }
+    .sprotty-node { fill: #dbe9f9; stroke: #1b1b1b; stroke-width: 1.5; }
+    .sprotty-label { fill: #1b1b1b; stroke: none; }
+    .node-label { fill: #1b1b1b; }
+    .sprotty-port { fill: #1b1b1b; stroke: #7b337d; stroke-width: 1; }
+    .sprotty-edge { fill: none; stroke: #3b3b3b; }
+    .sprotty-edge-arrow { fill: #3b3b3b; stroke-width: 0; }
+    .component-active { stroke: #3FB984; }
+    .component-passive { stroke: #fe92a8; }
+    .topology-node { fill: #f1f1f1; stroke: #1b1b1b; stroke-dasharray: 8 4; }
+    .boundary-port { stroke: #1b1b1b; stroke-width: 1; }
+    .boundary-input { fill: #9cc8ff; }
+    .boundary-output { fill: #f5c58a; }
+    .sprotty-edge path.edge-implicit { stroke-dasharray: 5 4; opacity: 0.85; }
+    .sprotty-edge path.edge-bus { stroke-width: 3px; }
+    .sprotty-edge path.edge-bus.edge-implicit { stroke-dasharray: 8 5; }
+    .sprotty-edge .edge-bus-slash { stroke-width: 1.5px; }
+    .port-sync { fill: #fe92a8; }
+    .port-guarded { fill: #FDD35C; }
+    </style>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse" class="sprotty-edge-arrow"><path d="M 0 0 L 10 5 L 0 10 z"/></marker>
+</defs>
+<rect x="-8" y="-8" width="598" height="262" fill="#ffffff"/>
+<g id="Svc.ComFlowSplitter" transform="translate(257,12)"><rect class="sprotty-node task component-active" width="91" height="222" rx="10"/><text class="sprotty-label node-label" x="5" y="114">ComFlowSplitter</text><g id="Svc.ComFlowSplitter.bufferAllocate.0" transform="translate(91,16)"><title>Svc.ComFlowSplitter.bufferAllocate.0 (output)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="15" y="8">bufferAllocate: Fw.BufferGet</text></g><g id="Svc.ComFlowSplitter.bufferDeallocate.0" transform="translate(91,46)"><title>Svc.ComFlowSplitter.bufferDeallocate.0 (output)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="15" y="8">bufferDeallocate: Fw.BufferSend</text></g><g id="Svc.ComFlowSplitter.comStatusOut.0" transform="translate(91,76)"><title>Svc.ComFlowSplitter.comStatusOut.0 (output)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="15" y="8">comStatusOut: Fw.SuccessCondition</text></g><g id="Svc.ComFlowSplitter.dataIn.0" transform="translate(-10,34)"><title>Svc.ComFlowSplitter.dataIn.0 (async)</title><rect class="sprotty-port port-async" width="10" height="10"/><text class="sprotty-label" x="-170" y="8">dataIn: Svc.ComDataWithContext</text></g><g id="Svc.ComFlowSplitter.dataReturnOut.0" transform="translate(91,106)"><title>Svc.ComFlowSplitter.dataReturnOut.0 (output)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="15" y="8">dataReturnOut: Svc.ComDataWithContext</text></g><g id="Svc.ComFlowSplitter.flushIn.0" transform="translate(-10,58)"><title>Svc.ComFlowSplitter.flushIn.0 (sync)</title><rect class="sprotty-port port-sync" width="10" height="10"/><text class="sprotty-label" x="-112" y="8">flushIn: [4] Svc.Sched</text></g><g id="Svc.ComFlowSplitter.flushInternal.0" transform="translate(-10,82)"><title>Svc.ComFlowSplitter.flushInternal.0 (internal)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="-65" y="8">flushInternal</text></g><g id="Svc.ComFlowSplitter.flushOut.0" transform="translate(91,136)"><title>Svc.ComFlowSplitter.flushOut.0 (output)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="15" y="8">flushOut: Svc.Sched</text></g><g id="Svc.ComFlowSplitter.outComStatusIn.0" transform="translate(-10,106)"><title>Svc.ComFlowSplitter.outComStatusIn.0 (async)</title><rect class="sprotty-port port-async" width="10" height="10"/><text class="sprotty-label" x="-212" y="8">outComStatusIn: [4] Fw.SuccessCondition</text></g><g id="Svc.ComFlowSplitter.outDataOut.0" transform="translate(91,166)"><title>Svc.ComFlowSplitter.outDataOut.0 (output)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="15" y="8">outDataOut: [4] Svc.ComDataWithContext</text></g><g id="Svc.ComFlowSplitter.outDataReturnIn.0" transform="translate(-10,130)"><title>Svc.ComFlowSplitter.outDataReturnIn.0 (async)</title><rect class="sprotty-port port-async" width="10" height="10"/><text class="sprotty-label" x="-235" y="8">outDataReturnIn: [4] Svc.ComDataWithContext</text></g><g id="Svc.ComFlowSplitter.pingIn.0" transform="translate(-10,154)"><title>Svc.ComFlowSplitter.pingIn.0 (async)</title><rect class="sprotty-port port-async" width="10" height="10"/><text class="sprotty-label" x="-85" y="8">pingIn: Svc.Ping</text></g><g id="Svc.ComFlowSplitter.pingOut.0" transform="translate(91,196)"><title>Svc.ComFlowSplitter.pingOut.0 (output)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="15" y="8">pingOut: Svc.Ping</text></g><g id="Svc.ComFlowSplitter.schedIn.0" transform="translate(-10,178)"><title>Svc.ComFlowSplitter.schedIn.0 (sync)</title><rect class="sprotty-port port-sync" width="10" height="10"/><text class="sprotty-label" x="-103" y="8">schedIn: Svc.Sched</text></g><g id="Svc.ComFlowSplitter.schedInternal.0" transform="translate(-10,202)"><title>Svc.ComFlowSplitter.schedInternal.0 (internal)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="-72" y="8">schedInternal</text></g><g id="Svc.ComFlowSplitter.setModeInternal.0" transform="translate(-10,10)"><title>Svc.ComFlowSplitter.setModeInternal.0 (internal)</title><rect class="sprotty-port" width="10" height="10"/><text class="sprotty-label" x="-84" y="8">setModeInternal</text></g></g>
+</svg>

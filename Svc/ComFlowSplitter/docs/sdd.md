@@ -440,11 +440,15 @@ sequenceDiagram
 
 ### 7.1. Unit-test list
 
-Each test runs with three kinds of output:
+The tester simulates three kinds of output:
 
 - a synchronous `ComStub`-style output, which returns and sends its status inside the send;
 - an asynchronous output;
 - an output that returns at once and sends its status later.
+
+Each test that sends frames to the outputs or changes the mode runs with all three kinds. A test
+whose behavior needs one kind sets that kind on each output it uses. The `randomized` test picks
+a random kind for each output.
 
 Coverage target: 95% of lines in the unit tests.
 

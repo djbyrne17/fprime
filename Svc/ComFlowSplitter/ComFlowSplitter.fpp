@@ -3,10 +3,13 @@ module Svc {
     @ mode selects the adapters and the one adapter that paces the stream
     active component ComFlowSplitter {
 
-        @ The smallest queue depth an instance accepts: one frame, one copy return and two
-        @ statuses for each output, one flush for each output, one tick, one mode change and
-        @ one ping
+        @ The smallest queue depth an instance accepts: one frame; for each output one return,
+        @ two statuses (the most outComStatusIn queues) and one flush; one tick, one mode change
+        @ and one ping
         constant MinQueueDepth = 4 + 4 * ComFlowSplitterCfg.NumOutputs
+
+        @ The most statuses queued for one output: a frame's FAILURE and the recovery SUCCESS
+        constant MaxQueuedStatuses = 2
 
         @ Role of one output in one mode
         enum OutputRole: U8 {
@@ -65,14 +68,18 @@ module Svc {
         @ The adapter's dataReturnOut
         async input port outDataReturnIn: [ComFlowSplitterCfg.NumOutputs] Svc.ComDataWithContext
 
-        @ The adapter's comStatusOut. A status that overflows the queue is dropped and counted
-        async input port outComStatusIn: [ComFlowSplitterCfg.NumOutputs] Fw.SuccessCondition hook
+        @ The adapter's comStatusOut. A status beyond MaxQueuedStatuses queued for its output
+        @ is dropped and counted
+        sync input port outComStatusIn: [ComFlowSplitterCfg.NumOutputs] Fw.SuccessCondition
+
+        @ Performs the outComStatusIn work on the component thread
+        internal port statusInternal(outputNum: FwIndexType, status: Fw.Success) hook
 
         @ A flush request from the output, for example an adapter's flush output or a rate group
         sync input port flushIn: [ComFlowSplitterCfg.NumOutputs] Svc.Sched
 
         @ Performs the flushIn work on the component thread
-        internal port flushInternal(outputNum: FwIndexType)
+        internal port flushInternal(outputNum: FwIndexType) hook
 
         @ Flush request upstream, for example to ComAggregator's timeout
         output port flushOut: Svc.Sched
@@ -95,7 +102,7 @@ module Svc {
         sync input port schedIn: Svc.Sched
 
         @ Performs the schedIn work on the component thread
-        internal port schedInternal
+        internal port schedInternal hook
 
         @ Ping in
         async input port pingIn: Svc.Ping drop
@@ -108,20 +115,21 @@ module Svc {
         # ----------------------------------------------------------------------
 
         @ Sets the mode. With no frame out the mode applies at once; otherwise when the
-        @ frame completes. A later SET_MODE replaces a mode not yet applied
+        @ frame completes. A later SET_MODE replaces a mode not yet applied. Sync on purpose:
+        @ a burst of commands queues at most one setModeInternal, so MinQueueDepth holds
         sync command SET_MODE(
             mode: ComFlowSplitterCfg.ComFlowMode @< The new mode
         )
 
         @ Applies the last commanded mode on the component thread
-        internal port setModeInternal
+        internal port setModeInternal hook
 
         # ----------------------------------------------------------------------
         # Parameters
         # ----------------------------------------------------------------------
 
         @ schedIn ticks to wait for the old pacing output's status when a pending mode changes
-        @ the pacing output. 0 waits for ever
+        @ the pacing output, and before ReturnOverdue. 0 waits for ever
         param STATUS_TIMEOUT_TICKS: U32 default 0
 
         # ----------------------------------------------------------------------
@@ -156,11 +164,18 @@ module Svc {
             ticks: U32 @< The timeout that expired, in schedIn ticks
         ) severity warning high format "Output {} sent no status in {} ticks: FAILURE sent upstream"
 
+        @ The PACING output has not returned the frame out within STATUS_TIMEOUT_TICKS. A
+        @ return is never timed out, so the stream stays stopped until it returns
+        event ReturnOverdue(
+            outputNum: FwIndexType @< The PACING output of the frame out
+            ticks: U32 @< STATUS_TIMEOUT_TICKS, in schedIn ticks
+        ) severity warning high format "Output {} has not returned the frame in {} ticks: the stream is stopped"
+
         @ No buffer was available for a best-effort copy
         event CopyAllocationFailed(
             outputNum: FwIndexType @< The best-effort output
             bytes: FwSizeType @< The size requested, in bytes
-        ) severity warning low format "No {}-byte buffer for a copy to output {}" \
+        ) severity warning low format "Output {}: no buffer of {} bytes for a copy" \
             throttle 5 every { seconds = 60 }
 
         @ A BEST_EFFORT output was not ready, so it got no copy of a frame
@@ -191,7 +206,8 @@ module Svc {
         @ Frames and copies sent to each output
         telemetry FramesSent: OutputCounts update on change
 
-        @ Frames not sent to each BEST_EFFORT output: not ready, or no copy buffer
+        @ Frames not sent to each BEST_EFFORT output: not ready, no copy buffer, the output
+        @ unconnected, or bufferAllocate unconnected
         telemetry FramesDropped: OutputCounts update on change
 
         @ flushIn calls not passed to flushOut: from an output that was not the pacing output,
@@ -201,7 +217,7 @@ module Svc {
         @ Statuses from each output that did not apply to it
         telemetry UnexpectedStatuses: OutputCounts update on change
 
-        @ Statuses dropped because the queue was full
+        @ Statuses dropped: beyond MaxQueuedStatuses queued for their output, or with the queue full
         telemetry StatusesDropped: U32 update on change
 
         # ----------------------------------------------------------------------

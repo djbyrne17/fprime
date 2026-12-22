@@ -26,7 +26,8 @@ using Up = ComFlowSplitterTester::UpstreamCall;
 ComFlowSplitterTester ::ComFlowSplitterTester(OutputKind kind)
     : ComFlowSplitterGTestBase("ComFlowSplitterTester", ComFlowSplitterTester::MAX_HISTORY_SIZE),
       component("ComFlowSplitter"),
-      m_kind(kind) {
+      m_kind(kind),
+      m_table(testTable()) {
     this->initComponents();
     this->connectPorts();
     for (FwIndexType i = 0; i < NUM_OUTPUTS; i++) {
@@ -38,7 +39,8 @@ ComFlowSplitterTester ::ComFlowSplitterTester(OutputKind kind, const Unconnected
     : ComFlowSplitterGTestBase("ComFlowSplitterTester", ComFlowSplitterTester::MAX_HISTORY_SIZE),
       component("ComFlowSplitter"),
       m_kind(kind),
-      m_unconnected(unconnected) {
+      m_unconnected(unconnected),
+      m_table(testTable()) {
     this->init();
     this->component.init(queueDepth, ComFlowSplitterTester::TEST_INSTANCE_ID);
     this->connectPortsExcept(unconnected);
@@ -94,38 +96,38 @@ void ComFlowSplitterTester ::configureAssertsInitialMode() {
     ASSERT_DEATH_IF_SUPPORTED(this->component.configure(testTable(), undefined), assertPattern().toChar());
 }
 
+void ComFlowSplitterTester ::assertConfigureDies(const Unconnected& unconnected) {
+    ComFlowSplitterTester tester(OutputKind::SYNC, unconnected, TEST_INSTANCE_QUEUE_DEPTH);
+    ASSERT_DEATH_IF_SUPPORTED(tester.configure(Mode::MODE_0), assertPattern().toChar());
+}
+
 void ComFlowSplitterTester ::configureAssertsPorts() {
     // Each port of SDD Table 4, unconnected alone
     {
         Unconnected u;
         u.dataReturnOut = true;
-        ComFlowSplitterTester tester(OutputKind::SYNC, u, TEST_INSTANCE_QUEUE_DEPTH);
-        ASSERT_DEATH_IF_SUPPORTED(tester.configure(Mode::MODE_0), assertPattern().toChar());
+        assertConfigureDies(u);
     }
     {
         Unconnected u;
         u.comStatusOut = true;
-        ComFlowSplitterTester tester(OutputKind::SYNC, u, TEST_INSTANCE_QUEUE_DEPTH);
-        ASSERT_DEATH_IF_SUPPORTED(tester.configure(Mode::MODE_0), assertPattern().toChar());
+        assertConfigureDies(u);
     }
     {
         Unconnected u;
         u.bufferDeallocate = true;
-        ComFlowSplitterTester tester(OutputKind::SYNC, u, TEST_INSTANCE_QUEUE_DEPTH);
-        ASSERT_DEATH_IF_SUPPORTED(tester.configure(Mode::MODE_0), assertPattern().toChar());
+        assertConfigureDies(u);
     }
     // The PACING output of the initial mode, and of a mode that is not the initial mode
     {
         Unconnected u;
         u.outDataOut[0] = true;
-        ComFlowSplitterTester tester(OutputKind::SYNC, u, TEST_INSTANCE_QUEUE_DEPTH);
-        ASSERT_DEATH_IF_SUPPORTED(tester.configure(Mode::MODE_0), assertPattern().toChar());
+        assertConfigureDies(u);
     }
     {
         Unconnected u;
         u.outDataOut[2] = true;
-        ComFlowSplitterTester tester(OutputKind::SYNC, u, TEST_INSTANCE_QUEUE_DEPTH);
-        ASSERT_DEATH_IF_SUPPORTED(tester.configure(Mode::MODE_0), assertPattern().toChar());
+        assertConfigureDies(u);
     }
     // No copies at all: both buffer ports unconnected is accepted
     {
@@ -217,16 +219,16 @@ void ComFlowSplitterTester ::startupSuccess() {
     this->invokeStatus(1, Fw::Success::SUCCESS);
     this->invokeStatus(2, Fw::Success::SUCCESS);
     this->dispatchAll();
-    this->assertUpstream(nullptr, 0);
+    this->assertNoUpstream();
     // The PACING output starts: one SUCCESS goes upstream
     this->invokeStatus(0, Fw::Success::SUCCESS);
     this->dispatchAll();
     const Up once[] = {Up::SUCCESS};
-    this->assertUpstream(once, 1);
+    this->assertUpstream(once);
     // A later start-up of a BEST_EFFORT output sends nothing more
     this->invokeStatus(3, Fw::Success::SUCCESS);
     this->dispatchAll();
-    this->assertUpstream(once, 1);
+    this->assertUpstream(once);
 }
 
 void ComFlowSplitterTester ::nominalFrame() {
@@ -239,7 +241,7 @@ void ComFlowSplitterTester ::nominalFrame() {
         this->finish(i);
     }
     const Up expected[] = {Up::RETURN, Up::SUCCESS};
-    this->assertUpstream(expected, 2);
+    this->assertUpstream(expected);
     ASSERT_from_dataReturnOut_SIZE(1);
     ASSERT_EQ(this->fromPortHistory_dataReturnOut->at(0).data.getData(), this->m_frameData);
     ASSERT_EQ(this->fromPortHistory_dataReturnOut->at(0).data.getSize(), this->m_frame.getSize());
@@ -374,6 +376,21 @@ void ComFlowSplitterTester ::bestEffortDropsCounted() {
     this->clearHistory();
     this->tick();
     ASSERT_TLM_FramesDropped(0, ComFlowSplitter_OutputCounts({0, 3, 0, 3}));
+    // The throttle reopens 300 s after its first event, and not before
+    this->component.log_WARNING_LO_FrameDropped_ThrottleClear();
+    this->setTestTime(Fw::Time(1000, 0));
+    this->clearHistory();
+    this->sendFrame();
+    this->finish(0);
+    ASSERT_EVENTS_FrameDropped_SIZE(2);
+    this->setTestTime(Fw::Time(1299, 999999));
+    this->sendFrame();
+    this->finish(0);
+    ASSERT_EVENTS_FrameDropped_SIZE(2);
+    this->setTestTime(Fw::Time(1300, 0));
+    this->sendFrame();
+    this->finish(0);
+    ASSERT_EVENTS_FrameDropped_SIZE(4);
 }
 
 void ComFlowSplitterTester ::copyAllocationFails() {
@@ -412,6 +429,23 @@ void ComFlowSplitterTester ::copyAllocationFails() {
     this->clearHistory();
     this->tick();
     ASSERT_TLM_FramesDropped(0, ComFlowSplitter_OutputCounts({0, 6, 0, 6}));
+    // The throttle reopens 60 s after its first event, and not before
+    this->component.log_WARNING_LO_CopyAllocationFailed_ThrottleClear();
+    this->setTestTime(Fw::Time(1000, 0));
+    this->clearHistory();
+    for (U32 frame = 0; frame < 3; frame++) {
+        this->sendFrame();
+        this->finish(0);
+    }
+    ASSERT_EVENTS_CopyAllocationFailed_SIZE(5);
+    this->setTestTime(Fw::Time(1059, 999999));
+    this->sendFrame();
+    this->finish(0);
+    ASSERT_EVENTS_CopyAllocationFailed_SIZE(5);
+    this->setTestTime(Fw::Time(1060, 0));
+    this->sendFrame();
+    this->finish(0);
+    ASSERT_EVENTS_CopyAllocationFailed_SIZE(7);
     // The pool recovers: copies go out again
     this->m_poolMode = PoolMode::NORMAL;
     this->sendFrame();
@@ -445,7 +479,7 @@ void ComFlowSplitterTester ::slowBestEffortNoStall() {
         this->finish(0);
         this->finish(3);
         const Up expected[] = {Up::RETURN, Up::SUCCESS};
-        this->assertUpstream(expected, 2);
+        this->assertUpstream(expected);
     }
     EXPECT_EQ(this->received(1), 1U);
     EXPECT_EQ(this->received(3), 3U);
@@ -466,7 +500,7 @@ void ComFlowSplitterTester ::returnDuringSend() {
     this->assertGotCopy(1);
     this->finish(3);
     const Up expected[] = {Up::RETURN, Up::SUCCESS};
-    this->assertUpstream(expected, 2);
+    this->assertUpstream(expected);
     EXPECT_EQ(this->stateOf(0), State::READY);
     EXPECT_EQ(this->stateOf(1), State::READY);
     EXPECT_EQ(this->poolInUse(), 0);
@@ -475,17 +509,37 @@ void ComFlowSplitterTester ::returnDuringSend() {
 void ComFlowSplitterTester ::statusBeforeReturn() {
     this->setUp(Mode::MODE_0);
     this->setKind(0, OutputKind::ASYNC);
+    this->setKind(1, OutputKind::ASYNC);
     this->clearUpstream();
     this->sendFrame();
     this->invokeStatus(0, Fw::Success::SUCCESS);
     this->dispatchAll();
-    this->assertUpstream(nullptr, 0);
+    this->assertNoUpstream();
     EXPECT_EQ(this->stateOf(0), State::BUSY);
     this->invokeReturn(0);
     this->dispatchAll();
     const Up expected[] = {Up::RETURN, Up::SUCCESS};
-    this->assertUpstream(expected, 2);
+    this->assertUpstream(expected);
     EXPECT_EQ(this->stateOf(0), State::READY);
+    // An early FAILURE is held too: the PACING output goes NOT_READY and FAILURE goes upstream
+    // after the return; a BEST_EFFORT output goes NOT_READY and nothing goes upstream
+    this->finish(1);
+    this->finish(3);
+    this->clearUpstream();
+    this->sendFrame();
+    this->invokeStatus(0, Fw::Success::FAILURE);
+    this->invokeStatus(1, Fw::Success::FAILURE);
+    this->dispatchAll();
+    this->assertNoUpstream();
+    this->invokeReturn(1);
+    this->dispatchAll();
+    this->assertNoUpstream();
+    EXPECT_EQ(this->stateOf(1), State::NOT_READY);
+    this->invokeReturn(0);
+    this->dispatchAll();
+    const Up failed[] = {Up::RETURN, Up::FAILURE};
+    this->assertUpstream(failed);
+    EXPECT_EQ(this->stateOf(0), State::NOT_READY);
 }
 
 void ComFlowSplitterTester ::pacingFailureAndRecovery() {
@@ -495,18 +549,18 @@ void ComFlowSplitterTester ::pacingFailureAndRecovery() {
     this->sendFrame();
     this->finish(0, Fw::Success::FAILURE);
     const Up failed[] = {Up::RETURN, Up::FAILURE};
-    this->assertUpstream(failed, 2);
+    this->assertUpstream(failed);
     EXPECT_EQ(this->stateOf(0), State::NOT_READY);
     // Recovery: one SUCCESS goes upstream
     this->invokeStatus(0, Fw::Success::SUCCESS);
     this->dispatchAll();
     const Up recovered[] = {Up::RETURN, Up::FAILURE, Up::SUCCESS};
-    this->assertUpstream(recovered, 3);
+    this->assertUpstream(recovered);
     // A second SUCCESS with nothing out is unexpected and goes nowhere
     this->clearHistory();
     this->invokeStatus(0, Fw::Success::SUCCESS);
     this->dispatchAll();
-    this->assertUpstream(recovered, 3);
+    this->assertUpstream(recovered);
     ASSERT_EVENTS_UnexpectedStatus_SIZE(1);
     ASSERT_EVENTS_UnexpectedStatus(0, 0, Fw::Success::SUCCESS, State::READY);
 }
@@ -520,7 +574,7 @@ void ComFlowSplitterTester ::bestEffortFailureStaysLocal() {
     this->finish(3);
     this->finish(0);
     const Up expected[] = {Up::RETURN, Up::SUCCESS};
-    this->assertUpstream(expected, 2);
+    this->assertUpstream(expected);
     EXPECT_EQ(this->stateOf(1), State::NOT_READY);
     // Output 1 gets nothing until it recovers; its recovery goes nowhere upstream
     this->sendFrame();
@@ -530,7 +584,7 @@ void ComFlowSplitterTester ::bestEffortFailureStaysLocal() {
     this->clearUpstream();
     this->invokeStatus(1, Fw::Success::SUCCESS);
     this->dispatchAll();
-    this->assertUpstream(nullptr, 0);
+    this->assertNoUpstream();
     EXPECT_EQ(this->stateOf(1), State::READY);
     this->sendFrame();
     this->assertGotCopy(1);
@@ -592,8 +646,8 @@ void ComFlowSplitterTester ::unexpectedStatus() {
     this->clearHistory();
     for (U32 n = 0; n < 3; n++) {
         this->invokeStatus(0, Fw::Success::SUCCESS);
+        this->dispatchAll();
     }
-    this->dispatchAll();
     ASSERT_EVENTS_UnexpectedStatus_SIZE(2);
     this->tick();
     ASSERT_TLM_UnexpectedStatuses(0, ComFlowSplitter_OutputCounts({4, 1, 0, 1}));
@@ -668,20 +722,78 @@ void ComFlowSplitterTester ::badFrameAsserts() {
 }
 
 void ComFlowSplitterTester ::statusQueueOverflow() {
+    const U32 maxQueued = ComFlowSplitter::MAX_QUEUED_STATUSES;
     this->configure(Mode::MODE_0);
-    // Fill the queue with statuses that change nothing, then one that would start PACING output 0
-    for (FwSizeType i = 0; i < TEST_INSTANCE_QUEUE_DEPTH; i++) {
+    // A burst from output 3: only MAX_QUEUED_STATUSES are queued, the rest are dropped
+    const U32 burst = 2 * static_cast<U32>(TEST_INSTANCE_QUEUE_DEPTH);
+    for (U32 i = 0; i < burst; i++) {
         this->invokeStatus(3, Fw::Success::FAILURE);
     }
+    ASSERT_EQ(this->component.m_queue.getMessagesAvailable(), static_cast<FwSizeType>(maxQueued));
+    // Output 0 still has its own slots: its start-up SUCCESS goes through
     this->invokeStatus(0, Fw::Success::SUCCESS);
     this->dispatchAll();
-    EXPECT_EQ(this->stateOf(0), State::NOT_READY);
-    this->assertUpstream(nullptr, 0);
+    EXPECT_EQ(this->stateOf(0), State::READY);
+    const Up started[] = {Up::SUCCESS};
+    this->assertUpstream(started);
     this->clearHistory();
     this->tick();
-    ASSERT_TLM_StatusesDropped(0, 1U);
-    ASSERT_TLM_UnexpectedStatuses(0,
-                                  ComFlowSplitter_OutputCounts({0, 0, 0, static_cast<U32>(TEST_INSTANCE_QUEUE_DEPTH)}));
+    ASSERT_TLM_StatusesDropped(0, burst - maxQueued);
+    ASSERT_TLM_UnexpectedStatuses(0, ComFlowSplitter_OutputCounts({0, 0, 0, maxQueued}));
+    // The count of queued statuses returns to 0: the next burst queues MAX_QUEUED_STATUSES again
+    for (U32 i = 0; i < burst; i++) {
+        this->invokeStatus(3, Fw::Success::FAILURE);
+    }
+    ASSERT_EQ(this->component.m_queue.getMessagesAvailable(), static_cast<FwSizeType>(maxQueued));
+    this->dispatchAll();
+    this->clearHistory();
+    this->tick();
+    ASSERT_TLM_StatusesDropped(0, 2 * (burst - maxQueued));
+}
+
+void ComFlowSplitterTester ::fullQueueNoAssert() {
+    const U32 maxQueued = ComFlowSplitter::MAX_QUEUED_STATUSES;
+    const FwSizeType depth = TEST_INSTANCE_QUEUE_DEPTH;
+    const FwIndexType last = NUM_OUTPUTS - 1;
+    this->setUp(Mode::MODE_0);
+    // Statuses beyond the protocol from every output but the last, as with the thread stalled:
+    // each output queues maxQueued and the rest are dropped. Pings fill the queue
+    for (FwIndexType i = 0; i < last; i++) {
+        for (U32 n = 0; n < 2 * maxQueued; n++) {
+            this->invokeStatus(i, Fw::Success::SUCCESS);
+        }
+    }
+    const FwSizeType queued = this->component.m_queue.getMessagesAvailable();
+    ASSERT_EQ(queued, static_cast<FwSizeType>(last) * maxQueued);
+    for (FwSizeType n = queued; n < depth; n++) {
+        this->invoke_to_pingIn(0, static_cast<U32>(n));
+    }
+    ASSERT_EQ(this->component.m_queue.getMessagesAvailable(), depth);
+    this->clearHistory();
+    // A full queue: no input asserts. Each internal hook clears its flag, SET_MODE fails, and the
+    // last output's status is dropped by the statusInternal hook
+    this->invoke_to_schedIn(0, 0);
+    this->invoke_to_flushIn(0, 0);
+    this->invokeStatus(last, Fw::Success::SUCCESS);
+    EXPECT_EQ(this->component.m_statusesQueued[last], 0U);
+    const U32 cmdSeq = this->m_cmdSeq++;
+    this->sendCmd_SET_MODE(0, cmdSeq, Mode::MODE_1);
+    ASSERT_CMD_RESPONSE_SIZE(1);
+    ASSERT_CMD_RESPONSE(0, ComFlowSplitterComponentBase::OPCODE_SET_MODE, cmdSeq, Fw::CmdResponse::EXECUTION_ERROR);
+    EXPECT_FALSE(this->component.m_schedQueued);
+    EXPECT_FALSE(this->component.m_flushQueued[0]);
+    EXPECT_FALSE(this->component.m_setModeQueued);
+    this->dispatchAll();
+    // Nothing was lost but the dropped messages: the tick, the flush and the mode work again
+    EXPECT_EQ(this->component.m_mode, Mode::MODE_0);
+    this->clearHistory();
+    this->invoke_to_flushIn(0, 0);
+    this->dispatchAll();
+    ASSERT_from_flushOut_SIZE(1);
+    this->tick();
+    ASSERT_TLM_StatusesDropped(0, static_cast<U32>(last) * maxQueued + 1U);
+    this->setMode(Mode::MODE_1);
+    EXPECT_EQ(this->component.m_mode, Mode::MODE_1);
 }
 
 void ComFlowSplitterTester ::modeOnlyByCommand() {
@@ -842,7 +954,7 @@ void ComFlowSplitterTester ::setModeWakesUpstream() {
     // Output 1 is READY: the new mode wakes the waiting upstream once
     this->setMode(Mode::MODE_1);
     const Up expected[] = {Up::SUCCESS};
-    this->assertUpstream(expected, 1);
+    this->assertUpstream(expected);
     this->sendFrame();
     this->assertGotOriginal(1);
 }
@@ -857,10 +969,10 @@ void ComFlowSplitterTester ::pacerBusyWithCopyAtModeChange() {
     this->clearUpstream();
     // Output 1 is BUSY with its copy: no SUCCESS yet
     this->setMode(Mode::MODE_1);
-    this->assertUpstream(nullptr, 0);
+    this->assertNoUpstream();
     this->finish(1);
     const Up expected[] = {Up::SUCCESS};
-    this->assertUpstream(expected, 1);
+    this->assertUpstream(expected);
 }
 
 void ComFlowSplitterTester ::timeoutConditions() {
@@ -937,14 +1049,18 @@ void ComFlowSplitterTester ::timeoutZeroWaits() {
     ASSERT_EVENTS_StatusTimeout(0, 0, maxTicks);
 }
 
-void ComFlowSplitterTester ::timeoutParamChange(bool belowCount) {
+void ComFlowSplitterTester ::startTimeoutWait(U32 ticks) {
     this->setUp(Mode::MODE_0);
     this->setKind(0, OutputKind::RETURN_NOW);
-    this->setTimeout(10);
+    this->setTimeout(ticks);
     this->sendFrame();
     this->finish(1);
     this->finish(3);
     this->setMode(Mode::MODE_1);
+}
+
+void ComFlowSplitterTester ::timeoutParamChange(bool belowCount) {
+    this->startTimeoutWait(10);
     this->clearHistory();
     if (belowCount) {
         // A value below the count already reached expires at the next tick
@@ -967,14 +1083,8 @@ void ComFlowSplitterTester ::timeoutParamChange(bool belowCount) {
 }
 
 void ComFlowSplitterTester ::timeoutCountResets() {
-    this->setUp(Mode::MODE_0);
-    this->setKind(0, OutputKind::RETURN_NOW);
-    this->setTimeout(3);
-    this->sendFrame();
-    this->finish(1);
-    this->finish(3);
     // A canceled mode resets the count
-    this->setMode(Mode::MODE_1);
+    this->startTimeoutWait(3);
     this->tick(2);
     this->setMode(Mode::MODE_0);
     this->setMode(Mode::MODE_1);
@@ -1001,13 +1111,7 @@ void ComFlowSplitterTester ::timeoutCountResets() {
 }
 
 void ComFlowSplitterTester ::timeoutExpires() {
-    this->setUp(Mode::MODE_0);
-    this->setKind(0, OutputKind::RETURN_NOW);
-    this->setTimeout(2);
-    this->sendFrame();
-    this->finish(1);
-    this->finish(3);
-    this->setMode(Mode::MODE_1);
+    this->startTimeoutWait(2);
     this->clearUpstream();
     this->tick();
     this->clearHistory();
@@ -1019,43 +1123,85 @@ void ComFlowSplitterTester ::timeoutExpires() {
     ASSERT_EVENTS_ModeChanged(0, Mode::MODE_0, Mode::MODE_1, Trigger::STATUS_TIMEOUT);
     // The return went upstream before the timeout; then FAILURE, then the recovery SUCCESS
     const Up expected[] = {Up::FAILURE, Up::SUCCESS};
-    this->assertUpstream(expected, 2);
+    this->assertUpstream(expected);
     EXPECT_EQ(this->stateOf(0), State::TIMED_OUT);
     this->sendFrame();
     this->assertGotOriginal(1);
 }
 
 void ComFlowSplitterTester ::lateStatusAfterTimeout(Fw::Success::T late) {
-    this->setUp(Mode::MODE_0);
-    this->setKind(0, OutputKind::RETURN_NOW);
-    this->setTimeout(1);
-    this->sendFrame();
-    this->finish(1);
-    this->finish(3);
-    this->setMode(Mode::MODE_1);
+    this->startTimeoutWait(1);
     this->tick();
     ASSERT_EQ(this->stateOf(0), State::TIMED_OUT);
     this->clearUpstream();
     this->clearHistory();
     this->invokeStatus(0, late);
     this->dispatchAll();
-    this->assertUpstream(nullptr, 0);
+    this->assertNoUpstream();
     ASSERT_EVENTS_SIZE(0);
     const State::T expected = (late == Fw::Success::SUCCESS) ? State::READY : State::NOT_READY;
     this->tick();
     ASSERT_TLM_States(0, ComFlowSplitter_OutputStates({expected, State::READY, State::READY, State::READY}));
 }
 
+void ComFlowSplitterTester ::lateSuccessPacesAgain(bool frameHeld) {
+    // Output 0 times out in the change to MODE_1; MODE_0 then makes it PACING again
+    this->startTimeoutWait(1);
+    this->tick();
+    ASSERT_EQ(this->stateOf(0), State::TIMED_OUT);
+    if (frameHeld) {
+        // A frame sent in MODE_0 is held until the late SUCCESS
+        this->setMode(Mode::MODE_0);
+        this->sendFrame();
+        EXPECT_EQ(this->received(0), 1U);
+        this->setKind(0, OutputKind::ASYNC);
+        this->clearUpstream();
+        this->invokeStatus(0, Fw::Success::SUCCESS);
+        this->dispatchAll();
+        EXPECT_EQ(this->received(0), 2U);
+        this->assertGotOriginal(0);
+        this->assertNoUpstream();
+    } else {
+        // Upstream waits after output 1's FAILURE in MODE_1: the late SUCCESS wakes it, once
+        this->setNextStatus(1, Fw::Success::FAILURE);
+        this->sendFrame();
+        this->finish(1, Fw::Success::FAILURE);
+        this->setMode(Mode::MODE_0);
+        this->clearUpstream();
+        this->invokeStatus(0, Fw::Success::SUCCESS);
+        this->dispatchAll();
+        const Up woken[] = {Up::SUCCESS};
+        this->assertUpstream(woken);
+    }
+}
+
 void ComFlowSplitterTester ::missingReturnNeverTimesOut() {
     this->setUp(Mode::MODE_0);
     this->setKind(0, OutputKind::ASYNC);
-    this->setTimeout(1);
+    this->setTimeout(3);
     this->sendFrame();
     this->setMode(Mode::MODE_1);
     this->clearHistory();
+    this->tick(2);
+    ASSERT_EVENTS_ReturnOverdue_SIZE(0);
+    // At STATUS_TIMEOUT_TICKS the missing return is reported once, and still not timed out
+    this->tick();
+    ASSERT_EVENTS_ReturnOverdue_SIZE(1);
+    ASSERT_EVENTS_ReturnOverdue(0, 0, 3);
     this->tick(100);
+    ASSERT_EVENTS_ReturnOverdue_SIZE(1);
     ASSERT_EVENTS_StatusTimeout_SIZE(0);
     EXPECT_EQ(this->stateOf(0), State::BUSY);
+    // The return ends the wait: the next frame out waits in full before it is reported
+    this->finish(0);
+    this->setKind(1, OutputKind::ASYNC);
+    this->clearHistory();
+    this->sendFrame();
+    this->tick(2);
+    ASSERT_EVENTS_ReturnOverdue_SIZE(0);
+    this->tick();
+    ASSERT_EVENTS_ReturnOverdue_SIZE(1);
+    ASSERT_EVENTS_ReturnOverdue(0, 1, 3);
 }
 
 void ComFlowSplitterTester ::flushFromPacing() {
@@ -1073,6 +1219,16 @@ void ComFlowSplitterTester ::flushFromPacing() {
     ASSERT_from_flushOut_SIZE(1);
     this->tick();
     ASSERT_TLM_FlushesIgnored(0, ComFlowSplitter_OutputCounts({0, 0, 0, 0}));
+    // A call that arrives between the flag reset and the count exchange: the message it queues
+    // finds no call (the earlier message took it), and invokes nothing
+    this->clearHistory();
+    this->invoke_to_flushIn(0, 0);
+    this->component.m_flushQueued[0] = false;
+    this->invoke_to_flushIn(0, 0);
+    this->dispatchAll();
+    ASSERT_from_flushOut_SIZE(1);
+    this->tick();
+    ASSERT_TLM_SIZE(0);
 }
 
 void ComFlowSplitterTester ::flushFromOthers() {
@@ -1142,6 +1298,15 @@ void ComFlowSplitterTester ::randomSetUp() {
     for (FwIndexType i = 0; i < NUM_OUTPUTS; i++) {
         this->setKind(i, static_cast<OutputKind>(STest::Pick::lowerUpper(0, NUM_KINDS - 1)));
     }
+    // A random table: any output may pace, the last one included
+    for (FwSizeType m = 0; m < Mode::NUM_CONSTANTS; m++) {
+        const FwIndexType pacer = static_cast<FwIndexType>(STest::Pick::lowerUpper(0, NUM_OUTPUTS - 1));
+        for (FwIndexType i = 0; i < NUM_OUTPUTS; i++) {
+            const bool bestEffort = (STest::Pick::lowerUpper(0, 1) == 1);
+            this->m_table[m][static_cast<FwSizeType>(i)] =
+                (i == pacer) ? Role::PACING : (bestEffort ? Role::BEST_EFFORT : Role::OFF);
+        }
+    }
     this->configure(static_cast<Mode::T>(STest::Pick::lowerUpper(0, Mode::NUM_CONSTANTS - 1)));
 }
 
@@ -1190,14 +1355,14 @@ void ComFlowSplitterTester ::from_comStatusOut_handler(FwIndexType portNum, Fw::
     const bool success = (condition.e == Fw::Success::SUCCESS);
     this->m_upstream[this->m_upstreamCount++] = success ? Up::SUCCESS : Up::FAILURE;
     // A status never comes between a frame and its return
-    EXPECT_FALSE(this->m_frameOut) << "status before the return of the frame";
-    if (this->m_awaitStatus) {
+    EXPECT_FALSE(this->m_frameUnreturned) << "status before the return of the frame";
+    if (this->m_upstreamAwaitsStatus) {
         // The status of the frame: the PACING output's own status, or FAILURE on a timeout. The
         // frame completes, and the timeout count resets
         const Adapter& pacer = this->m_adapters[this->m_framePacer];
         EXPECT_EQ(success, !pacer.timedOut && (pacer.nextStatus == Fw::Success::SUCCESS))
             << "upstream status differs from output " << this->m_framePacer;
-        this->m_awaitStatus = false;
+        this->m_upstreamAwaitsStatus = false;
         this->m_canSend = success;
         this->m_shadowTicks = 0;
     } else {
@@ -1214,13 +1379,13 @@ void ComFlowSplitterTester ::from_dataReturnOut_handler(FwIndexType portNum,
     this->pushFromPortEntry_dataReturnOut(data, context);
     ASSERT_LT(this->m_upstreamCount, static_cast<FwSizeType>(MAX_HISTORY_SIZE));
     this->m_upstream[this->m_upstreamCount++] = Up::RETURN;
-    EXPECT_TRUE(this->m_frameOut) << "return with no frame out";
+    EXPECT_TRUE(this->m_frameUnreturned) << "return with no frame out";
     EXPECT_TRUE(this->m_frameDelivered) << "return of a frame never sent";
     EXPECT_EQ(data.getData(), this->m_frame.getData());
     EXPECT_EQ(data.getSize(), this->m_frame.getSize());
     EXPECT_EQ(context, this->m_frameContext);
-    this->m_frameOut = false;
-    this->m_awaitStatus = true;
+    this->m_frameUnreturned = false;
+    this->m_upstreamAwaitsStatus = true;
 }
 
 void ComFlowSplitterTester ::from_outDataOut_handler(FwIndexType portNum,
@@ -1233,7 +1398,7 @@ void ComFlowSplitterTester ::from_outDataOut_handler(FwIndexType portNum,
     // ComStub asserts on a frame while it is not ready
     EXPECT_TRUE(adapter.connected);
     EXPECT_TRUE(adapter.ready) << "output " << portNum << " got a frame while not ready";
-    EXPECT_TRUE(this->m_frameOut) << "frame or copy with no frame out upstream";
+    EXPECT_TRUE(this->m_frameUnreturned) << "frame or copy with no frame out upstream";
     const Role::T role = roleOf(this->m_shadowMode, portNum);
     adapter.lastWasOriginal = (data.getData() == this->m_frame.getData());
     if (adapter.lastWasOriginal) {
@@ -1241,6 +1406,9 @@ void ComFlowSplitterTester ::from_outDataOut_handler(FwIndexType portNum,
         EXPECT_EQ(role, Role::PACING) << "original to output " << portNum;
         this->m_frameDelivered = true;
         this->m_framePacer = portNum;
+        this->m_framesDelivered++;
+        this->m_shadowReturnTicks = 0;
+        this->m_shadowOverdue = false;
         // Each connected, ready BEST_EFFORT output must get a copy when the pool can give one
         for (FwIndexType i = 0; i < NUM_OUTPUTS; i++) {
             const Adapter& other = this->m_adapters[i];
@@ -1274,7 +1442,10 @@ void ComFlowSplitterTester ::from_outDataOut_handler(FwIndexType portNum,
         case OutputKind::RETURN_NOW:
             this->invokeReturn(portNum);
             break;
+        case OutputKind::ASYNC:
+            break;
         default:
+            ADD_FAILURE() << "unknown output kind " << static_cast<U32>(adapter.kind);
             break;
     }
 }
@@ -1291,7 +1462,11 @@ void ComFlowSplitterTester ::logIn_ACTIVITY_HI_ModeChanged(const Mode& oldMode,
     } else {
         EXPECT_TRUE(this->m_shadowPending);
         EXPECT_EQ(newMode, this->m_shadowPendingMode);
+        // The frame completed: its return and upstream status are done, and the trigger says why
+        EXPECT_FALSE(this->m_frameUnreturned || this->m_upstreamAwaitsStatus);
+        EXPECT_EQ(trigger == Trigger::STATUS_TIMEOUT, this->m_adapters[this->m_framePacer].timedOut);
     }
+    this->m_modeChanges[trigger.e]++;
     this->m_shadowMode = newMode.e;
     this->m_shadowPending = false;
 }
@@ -1305,6 +1480,16 @@ void ComFlowSplitterTester ::logIn_WARNING_HI_StatusTimeout(FwIndexType outputNu
     EXPECT_FALSE(this->m_adapters[outputNum].owesReturn);
     this->m_adapters[outputNum].timedOut = true;
     this->m_timeouts++;
+}
+
+void ComFlowSplitterTester ::logIn_WARNING_HI_ReturnOverdue(FwIndexType outputNum, U32 ticks) {
+    ComFlowSplitterTesterBase::logIn_WARNING_HI_ReturnOverdue(outputNum, ticks);
+    EXPECT_EQ(outputNum, this->m_framePacer);
+    EXPECT_TRUE(this->m_frameDelivered && this->m_frameUnreturned) << "ReturnOverdue with the frame returned";
+    EXPECT_FALSE(this->m_shadowOverdue) << "a second ReturnOverdue for one frame";
+    EXPECT_EQ(ticks, this->m_timeoutParam);
+    this->m_shadowOverdue = true;
+    this->m_returnOverdues++;
 }
 
 // ----------------------------------------------------------------------
@@ -1368,17 +1553,18 @@ ComFlowSplitter_ModeTable ComFlowSplitterTester ::testTable() {
     });
 }
 
-FwIndexType ComFlowSplitterTester ::pacerOf(Mode::T mode) {
+FwIndexType ComFlowSplitterTester ::pacerOf(Mode::T mode) const {
     for (FwIndexType i = 0; i < NUM_OUTPUTS; i++) {
-        if (roleOf(mode, i) == Role::PACING) {
+        if (this->roleOf(mode, i) == Role::PACING) {
             return i;
         }
     }
-    return -1;
+    ADD_FAILURE() << "mode " << static_cast<U32>(mode) << " has no PACING output";
+    return 0;
 }
 
-Role::T ComFlowSplitterTester ::roleOf(Mode::T mode, FwIndexType outputNum) {
-    return testTable()[static_cast<FwSizeType>(mode)][static_cast<FwSizeType>(outputNum)].e;
+Role::T ComFlowSplitterTester ::roleOf(Mode::T mode, FwIndexType outputNum) const {
+    return this->m_table[static_cast<FwSizeType>(mode)][static_cast<FwSizeType>(outputNum)].e;
 }
 
 Fw::String ComFlowSplitterTester ::assertPattern() {
@@ -1386,7 +1572,7 @@ Fw::String ComFlowSplitterTester ::assertPattern() {
 }
 
 void ComFlowSplitterTester ::configure(Mode::T mode) {
-    this->component.configure(testTable(), mode);
+    this->component.configure(this->m_table, mode);
     this->m_shadowMode = mode;
     this->m_lastCommanded = mode;
 }
@@ -1469,7 +1655,7 @@ void ComFlowSplitterTester ::invokeFrame() {
     this->m_frameContext.set_firstHeaderPointer(static_cast<U16>(STest::Pick::lowerUpper(0, 0x7FF)));
     this->m_frameContext.set_comQueueIndex(static_cast<FwIndexType>(STest::Pick::lowerUpper(1, 100)));
     this->m_canSend = false;
-    this->m_frameOut = true;
+    this->m_frameUnreturned = true;
     this->m_frameDelivered = false;
     Fw::Buffer frame = this->m_frame;
     this->invoke_to_dataIn(0, frame, this->m_frameContext);
@@ -1529,7 +1715,7 @@ void ComFlowSplitterTester ::invokeSetMode(Mode::T mode) {
 }
 
 void ComFlowSplitterTester ::setMode(Mode::T mode) {
-    const bool out = this->m_frameDelivered && (this->m_frameOut || this->m_awaitStatus);
+    const bool out = this->shadowFrameOut();
     this->invokeSetMode(mode);
     // The shadow of the pending mode (SDD section 3.5, SET_MODE)
     if (out) {
@@ -1566,12 +1752,18 @@ void ComFlowSplitterTester ::tick(U32 count) {
         } else {
             this->m_shadowTicks = 0;
         }
+        const bool awaitReturn = this->m_frameDelivered && this->m_frameUnreturned && (this->m_timeoutParam != 0);
+        this->m_shadowReturnTicks = awaitReturn ? (this->m_shadowReturnTicks + 1) : 0;
+        const bool overdue =
+            awaitReturn && !this->m_shadowOverdue && (this->m_shadowReturnTicks >= this->m_timeoutParam);
+        const U32 overduesBefore = this->m_returnOverdues;
         const U32 timeoutsBefore = this->m_timeouts;
         const bool expire =
             (this->m_shadowTicks > 0) && (this->m_timeoutParam != 0) && (this->m_shadowTicks >= this->m_timeoutParam);
         this->invoke_to_schedIn(0, 0);
         this->dispatchAll();
         EXPECT_EQ(this->m_timeouts, timeoutsBefore + (expire ? 1U : 0U)) << "tick " << this->m_shadowTicks;
+        EXPECT_EQ(this->m_returnOverdues, overduesBefore + (overdue ? 1U : 0U)) << "tick " << this->m_shadowReturnTicks;
         if (expire) {
             this->m_shadowTicks = 0;
         }
@@ -1604,7 +1796,11 @@ U32 ComFlowSplitterTester ::received(FwIndexType outputNum) const {
     return this->m_adapters[outputNum].received;
 }
 
-void ComFlowSplitterTester ::assertUpstream(const UpstreamCall* calls, FwSizeType count) const {
+void ComFlowSplitterTester ::assertNoUpstream() const {
+    this->assertUpstreamCalls(nullptr, 0);
+}
+
+void ComFlowSplitterTester ::assertUpstreamCalls(const UpstreamCall* calls, FwSizeType count) const {
     ASSERT_EQ(this->m_upstreamCount, count);
     for (FwSizeType i = 0; i < count; i++) {
         EXPECT_EQ(static_cast<U8>(this->m_upstream[i]), static_cast<U8>(calls[i])) << "upstream call " << i;
@@ -1655,15 +1851,14 @@ void ComFlowSplitterTester ::checkInvariants() const {
         }
     }
     ASSERT_EQ(this->poolInUse(), copiesOut);
-    const bool out = this->m_frameDelivered && (this->m_frameOut || this->m_awaitStatus);
-    ASSERT_FALSE(!out && this->m_shadowPending) << "a pending mode outlived its frame";
+    ASSERT_FALSE(!this->shadowFrameOut() && this->m_shadowPending) << "a pending mode outlived its frame";
     const FwIndexType pacer = pacerOf(this->m_shadowMode);
     const bool pacerReady = (this->expectedState(pacer) == State::READY);
     // A ready PACING output never leaves a frame held or upstream waiting for SUCCESS
-    if (this->m_frameOut && !this->m_frameDelivered) {
+    if (this->m_frameUnreturned && !this->m_frameDelivered) {
         ASSERT_FALSE(pacerReady) << "frame held while output " << pacer << " is ready";
     }
-    if (!this->m_frameOut && !this->m_awaitStatus && !this->m_canSend) {
+    if (!this->m_frameUnreturned && !this->m_upstreamAwaitsStatus && !this->m_canSend) {
         ASSERT_FALSE(pacerReady) << "upstream waits while output " << pacer << " is ready";
     }
 }
@@ -1688,9 +1883,40 @@ void ComFlowSplitterTester ::checkTelemetry() {
 }
 
 bool ComFlowSplitterTester ::shadowTimeoutCounts() const {
-    const bool out = this->m_frameDelivered && this->m_awaitStatus;
-    return out && this->m_shadowPending && (pacerOf(this->m_shadowPendingMode) != this->m_framePacer) &&
+    const bool returnedAwaitingStatus = this->m_frameDelivered && this->m_upstreamAwaitsStatus;
+    return returnedAwaitingStatus && this->m_shadowPending &&
+           (pacerOf(this->m_shadowPendingMode) != this->m_framePacer) &&
            this->m_adapters[this->m_framePacer].owesStatus;
+}
+
+bool ComFlowSplitterTester ::shadowFrameOut() const {
+    return this->m_frameDelivered && (this->m_frameUnreturned || this->m_upstreamAwaitsStatus);
+}
+
+void ComFlowSplitterTester ::checkRunReach() const {
+    EXPECT_GT(this->m_framesDelivered, 0U);
+    EXPECT_GT(this->m_modeChanges[Trigger::COMMAND], 0U);
+    // A frame stays out only at a PACING output that answers after its send; a timeout also
+    // needs a mode with another PACING output
+    bool canHold = false;
+    bool canTimeOut = false;
+    for (FwSizeType m = 0; m < Mode::NUM_CONSTANTS; m++) {
+        const FwIndexType pacer = this->pacerOf(static_cast<Mode::T>(m));
+        if (this->m_adapters[pacer].kind == OutputKind::SYNC) {
+            continue;
+        }
+        canHold = true;
+        for (FwSizeType other = 0; other < Mode::NUM_CONSTANTS; other++) {
+            canTimeOut = canTimeOut || (this->pacerOf(static_cast<Mode::T>(other)) != pacer);
+        }
+    }
+    if (canHold) {
+        EXPECT_GT(this->m_modeChanges[Trigger::FRAME_COMPLETE], 0U);
+    }
+    if (canTimeOut) {
+        EXPECT_GT(this->m_timeouts, 0U);
+        EXPECT_GT(this->m_modeChanges[Trigger::STATUS_TIMEOUT], 0U);
+    }
 }
 
 }  // namespace Svc

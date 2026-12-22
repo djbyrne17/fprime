@@ -254,9 +254,16 @@ TEST(ComFlowSplitter, badFrameAsserts) {
 
 TEST(ComFlowSplitter, statusQueueOverflow) {
     REQUIREMENT("SVC-COMFLOWSPLITTER-023");
-    COMMENT("The status hook increments StatusesDropped and changes no state");
+    COMMENT("Statuses beyond MaxQueuedStatuses for one output are dropped and counted");
     Svc::ComFlowSplitterTester tester;
     tester.statusQueueOverflow();
+}
+
+TEST(ComFlowSplitter, fullQueueNoAssert) {
+    REQUIREMENT("SVC-COMFLOWSPLITTER-057");
+    COMMENT("On a full queue no input asserts; SET_MODE completes EXECUTION_ERROR, and later inputs work");
+    Svc::ComFlowSplitterTester tester;
+    tester.fullQueueNoAssert();
 }
 
 TEST_P(ComFlowSplitterKinds, modeOnlyByCommand) {
@@ -385,9 +392,24 @@ TEST(ComFlowSplitter, lateStatusAfterTimeout) {
     }
 }
 
+TEST(ComFlowSplitter, lateSuccessPacesAgain) {
+    REQUIREMENT("SVC-COMFLOWSPLITTER-018");
+    REQUIREMENT("SVC-COMFLOWSPLITTER-019");
+    COMMENT("A timed-out output's late SUCCESS releases a held frame, or wakes a waiting upstream, when it paces");
+    {
+        Svc::ComFlowSplitterTester tester;
+        tester.lateSuccessPacesAgain(true);
+    }
+    {
+        Svc::ComFlowSplitterTester tester;
+        tester.lateSuccessPacesAgain(false);
+    }
+}
+
 TEST(ComFlowSplitter, missingReturnNeverTimesOut) {
     REQUIREMENT("SVC-COMFLOWSPLITTER-034");
-    COMMENT("Without a return no number of ticks times out");
+    REQUIREMENT("SVC-COMFLOWSPLITTER-056");
+    COMMENT("Without a return no number of ticks times out; ReturnOverdue reports it once per frame");
     Svc::ComFlowSplitterTester tester;
     tester.missingReturnNeverTimesOut();
 }
@@ -477,6 +499,7 @@ TEST(ComFlowSplitter, randomized) {
                                                                numRulesToApply);
     const U32 numSteps = bounded.run(tester);
     printf("Ran %u steps.\n", numSteps);
+    tester.checkRunReach();
 }
 
 int main(int argc, char** argv) {

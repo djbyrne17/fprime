@@ -43,6 +43,8 @@ ComFlowSplitter ::ComFlowSplitter(const char* const compName)
       m_pacerReturned(false),
       m_upstreamWaiting(true),
       m_timeoutTicks(0),
+      m_returnTicks(0),
+      m_returnOverdue(false),
       m_states(),
       m_awaitReturn(),
       m_awaitStatus(),
@@ -57,7 +59,9 @@ ComFlowSplitter ::ComFlowSplitter(const char* const compName)
       m_schedQueued(false),
       m_flushQueued(),
       m_flushCalls(),
-      m_statusesDropped(0) {
+      m_statusesQueued(),
+      m_statusesDropped(0),
+      m_setModeOverflow(false) {
     for (FwIndexType i = 0; i < NUM_OUTPUTS; i++) {
         this->m_states[i] = ComFlowSplitter_OutputState::NOT_READY;
         this->m_earlyStatus[i] = Fw::Success::FAILURE;
@@ -69,6 +73,13 @@ ComFlowSplitter ::~ComFlowSplitter() {}
 void ComFlowSplitter ::configure(const ComFlowSplitter_ModeTable& table,
                                  const ComFlowSplitterCfg::ComFlowMode& initialMode) {
     FW_ASSERT(!this->m_configured);
+    // A mode indexes m_table and m_pacing: with NUM_MODES constants, all of 0 to NUM_MODES - 1
+    // valid means the values are exactly those
+    for (FwSizeType mode = 0; mode < NUM_MODES; mode++) {
+        const bool defined =
+            ComFlowSplitterCfg::ComFlowMode::isValid(static_cast<ComFlowSplitterCfg::ComFlowMode::SerialType>(mode));
+        FW_ASSERT(defined, static_cast<FwAssertArgType>(mode));
+    }
     FW_ASSERT(initialMode.isValid(), static_cast<FwAssertArgType>(initialMode.e));
     const FwSizeType depth = this->m_queue.getDepth();
     FW_ASSERT(depth >= MIN_QUEUE_DEPTH, static_cast<FwAssertArgType>(depth));
@@ -128,53 +139,14 @@ void ComFlowSplitter ::flushIn_handler(FwIndexType portNum, U32 context) {
 void ComFlowSplitter ::outComStatusIn_handler(FwIndexType portNum, Fw::Success& condition) {
     FW_ASSERT(this->m_configured);
     FW_ASSERT((portNum >= 0) && (portNum < NUM_OUTPUTS), static_cast<FwAssertArgType>(portNum));
-    // A status can follow radio input, so a status that does not apply is counted, not asserted
-    if (!this->isConnected_outDataOut_OutputPort(portNum)) {
-        this->unexpectedStatus(portNum, condition.e);
+    // An adapter that follows the protocol queues at most MAX_QUEUED_STATUSES; the cap keeps
+    // MinQueueDepth true whatever it sends, so the asserting inputs always find room
+    if (this->m_statusesQueued[portNum].fetch_add(1) >= MAX_QUEUED_STATUSES) {
+        this->m_statusesQueued[portNum]--;
+        this->m_statusesDropped++;
         return;
     }
-    const bool success = (condition.e == Fw::Success::SUCCESS);
-    switch (this->m_states[portNum]) {
-        case ComFlowSplitter_OutputState::NOT_READY:
-            // Start-up or recovery SUCCESS
-            if (success) {
-                this->m_states[portNum] = ComFlowSplitter_OutputState::READY;
-                this->outputReady(portNum);
-            } else {
-                this->unexpectedStatus(portNum, condition.e);
-            }
-            break;
-        case ComFlowSplitter_OutputState::BUSY:
-            if (!this->m_awaitStatus[portNum]) {
-                // A second status for one send
-                this->unexpectedStatus(portNum, condition.e);
-            } else if (this->m_awaitReturn[portNum]) {
-                // The status came before the return: hold it until the return
-                this->m_awaitStatus[portNum] = false;
-                this->m_earlyStatus[portNum] = condition.e;
-            } else {
-                this->m_awaitStatus[portNum] = false;
-                this->resolveOutput(portNum, condition.e);
-            }
-            break;
-        case ComFlowSplitter_OutputState::TIMED_OUT:
-            // The late status of a timed-out frame only moves the output's state
-            this->m_awaitStatus[portNum] = false;
-            this->m_states[portNum] =
-                success ? ComFlowSplitter_OutputState::READY : ComFlowSplitter_OutputState::NOT_READY;
-            if (success) {
-                this->outputReady(portNum);
-            }
-            break;
-        default:
-            // READY: nothing is out to this output
-            this->unexpectedStatus(portNum, condition.e);
-            break;
-    }
-}
-
-void ComFlowSplitter ::outComStatusIn_overflowHook(FwIndexType portNum, Fw::Success& condition) {
-    this->m_statusesDropped++;
+    this->statusInternal_internalInterfaceInvoke(portNum, condition);
 }
 
 void ComFlowSplitter ::outDataReturnIn_handler(FwIndexType portNum,
@@ -222,7 +194,62 @@ void ComFlowSplitter ::schedIn_handler(FwIndexType portNum, U32 context) {
 // Handler implementations for internal interfaces
 // ----------------------------------------------------------------------
 
+void ComFlowSplitter ::statusInternal_internalInterfaceHandler(FwIndexType outputNum, const Fw::Success& status) {
+    FW_ASSERT(this->m_configured);
+    FW_ASSERT((outputNum >= 0) && (outputNum < NUM_OUTPUTS), static_cast<FwAssertArgType>(outputNum));
+    this->m_statusesQueued[outputNum]--;
+    const FwIndexType portNum = outputNum;
+    const Fw::Success condition = status;
+    // A status can follow radio input, so a status that does not apply is counted, not asserted
+    if (!this->isConnected_outDataOut_OutputPort(portNum)) {
+        this->unexpectedStatus(portNum, condition.e);
+        return;
+    }
+    const bool success = (condition.e == Fw::Success::SUCCESS);
+    switch (this->m_states[portNum]) {
+        case ComFlowSplitter_OutputState::NOT_READY:
+            // Start-up or recovery SUCCESS
+            if (success) {
+                this->m_states[portNum] = ComFlowSplitter_OutputState::READY;
+                this->outputReady(portNum);
+            } else {
+                this->unexpectedStatus(portNum, condition.e);
+            }
+            break;
+        case ComFlowSplitter_OutputState::BUSY:
+            if (!this->m_awaitStatus[portNum]) {
+                // A second status for one send
+                this->unexpectedStatus(portNum, condition.e);
+            } else if (this->m_awaitReturn[portNum]) {
+                // The status came before the return: hold it until the return
+                this->m_awaitStatus[portNum] = false;
+                this->m_earlyStatus[portNum] = condition.e;
+            } else {
+                this->m_awaitStatus[portNum] = false;
+                this->resolveOutput(portNum, condition.e);
+            }
+            break;
+        case ComFlowSplitter_OutputState::TIMED_OUT:
+            // The late status of a timed-out frame only moves the output's state
+            this->m_awaitStatus[portNum] = false;
+            this->m_states[portNum] =
+                success ? ComFlowSplitter_OutputState::READY : ComFlowSplitter_OutputState::NOT_READY;
+            if (success) {
+                this->outputReady(portNum);
+            }
+            break;
+        case ComFlowSplitter_OutputState::READY:
+            // Nothing is out to this output
+            this->unexpectedStatus(portNum, condition.e);
+            break;
+        default:
+            FW_ASSERT(0, static_cast<FwAssertArgType>(this->m_states[portNum]));
+            break;
+    }
+}
+
 void ComFlowSplitter ::flushInternal_internalInterfaceHandler(FwIndexType outputNum) {
+    FW_ASSERT(this->m_configured);
     FW_ASSERT((outputNum >= 0) && (outputNum < NUM_OUTPUTS), static_cast<FwAssertArgType>(outputNum));
     this->m_flushQueued[outputNum] = false;
     const U32 calls = this->m_flushCalls[outputNum].exchange(0);
@@ -241,8 +268,11 @@ void ComFlowSplitter ::flushInternal_internalInterfaceHandler(FwIndexType output
 void ComFlowSplitter ::schedInternal_internalInterfaceHandler() {
     FW_ASSERT(this->m_configured);
     this->m_schedQueued = false;
+    // Every validity but VALID gives 0, the default: UNINIT before loadParameters(), which turns
+    // an unreadable stored value into DEFAULT
     Fw::ParamValid valid = Fw::ParamValid::INVALID;
     const U32 timeoutTicks = this->paramGet_STATUS_TIMEOUT_TICKS(valid);
+    this->checkReturnOverdue(timeoutTicks);
     if (this->timeoutCounting()) {
         if (this->m_timeoutTicks < std::numeric_limits<U32>::max()) {
             this->m_timeoutTicks++;
@@ -257,6 +287,7 @@ void ComFlowSplitter ::schedInternal_internalInterfaceHandler() {
 }
 
 void ComFlowSplitter ::setModeInternal_internalInterfaceHandler() {
+    FW_ASSERT(this->m_configured);
     this->m_setModeQueued = false;
     const ComFlowSplitterCfg::ComFlowMode::T mode = this->m_requestedMode.load();
     // The command dispatch accepts only defined modes
@@ -272,10 +303,34 @@ void ComFlowSplitter ::setModeInternal_internalInterfaceHandler() {
             this->m_modePending = false;
             this->log_ACTIVITY_LO_ModeChangeCanceled(this->m_pendingMode);
         }
-        this->resetTimeoutIfIdle();
+        this->resetTimeoutUnlessCounting();
     } else if (mode != this->m_mode) {
         this->applyMode(mode, ComFlowSplitter_ModeChangeTrigger::COMMAND);
     }
+}
+
+// ----------------------------------------------------------------------
+// Overflow hooks for internal interfaces
+// ----------------------------------------------------------------------
+
+void ComFlowSplitter ::statusInternal_overflowHook(FwIndexType outputNum, const Fw::Success& status) {
+    FW_ASSERT((outputNum >= 0) && (outputNum < NUM_OUTPUTS), static_cast<FwAssertArgType>(outputNum));
+    this->m_statusesQueued[outputNum]--;
+    this->m_statusesDropped++;
+}
+
+void ComFlowSplitter ::flushInternal_overflowHook(FwIndexType outputNum) {
+    FW_ASSERT((outputNum >= 0) && (outputNum < NUM_OUTPUTS), static_cast<FwAssertArgType>(outputNum));
+    this->m_flushQueued[outputNum] = false;
+}
+
+void ComFlowSplitter ::schedInternal_overflowHook() {
+    this->m_schedQueued = false;
+}
+
+void ComFlowSplitter ::setModeInternal_overflowHook() {
+    this->m_setModeQueued = false;
+    this->m_setModeOverflow = true;
 }
 
 // ----------------------------------------------------------------------
@@ -288,11 +343,17 @@ void ComFlowSplitter ::SET_MODE_cmdHandler(FwOpcodeType opCode,
     FW_ASSERT(this->m_configured);
     this->m_requestedMode = mode.e;
     this->log_ACTIVITY_LO_ModeCommanded(mode);
+    Fw::CmdResponse response = Fw::CmdResponse::OK;
     bool expected = false;
     if (this->m_setModeQueued.compare_exchange_strong(expected, true)) {
+        // The overflow hook runs inside the invoke, in this thread
+        this->m_setModeOverflow = false;
         this->setModeInternal_internalInterfaceInvoke();
+        if (this->m_setModeOverflow) {
+            response = Fw::CmdResponse::EXECUTION_ERROR;
+        }
     }
-    this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::OK);
+    this->cmdResponse_out(opCode, cmdSeq, response);
 }
 
 // ----------------------------------------------------------------------
@@ -301,10 +362,12 @@ void ComFlowSplitter ::SET_MODE_cmdHandler(FwOpcodeType opCode,
 
 ComFlowSplitter_OutputRole ComFlowSplitter ::role(ComFlowSplitterCfg::ComFlowMode::T mode,
                                                   FwIndexType outputNum) const {
+    FW_ASSERT(static_cast<FwSizeType>(mode) < NUM_MODES, static_cast<FwAssertArgType>(mode));
     return this->m_table[static_cast<FwSizeType>(mode)][static_cast<FwSizeType>(outputNum)];
 }
 
 FwIndexType ComFlowSplitter ::pacingOutput(ComFlowSplitterCfg::ComFlowMode::T mode) const {
+    FW_ASSERT(static_cast<FwSizeType>(mode) < NUM_MODES, static_cast<FwAssertArgType>(mode));
     return this->m_pacing[static_cast<FwSizeType>(mode)];
 }
 
@@ -322,6 +385,8 @@ void ComFlowSplitter ::fanOut() {
     }
     this->m_pacer = pacer;
     this->m_pacerReturned = false;
+    this->m_returnTicks = 0;
+    this->m_returnOverdue = false;
     this->m_flow = FlowState::OUT;
     this->markSent(pacer);
     // The adapter may change the buffer object it is given, so it gets its own
@@ -385,7 +450,8 @@ void ComFlowSplitter ::resolveOutput(FwIndexType outputNum, Fw::Success::T statu
     this->m_states[outputNum] = success ? ComFlowSplitter_OutputState::READY : ComFlowSplitter_OutputState::NOT_READY;
     if ((this->m_flow == FlowState::OUT) && (outputNum == this->m_pacer)) {
         // The PACING output of the frame out, which was READY when sent and so holds no copy:
-        // its status goes upstream, after the return
+        // its status goes upstream, after the return. It goes before completeFrame(), which may
+        // send the recovery SUCCESS; no input is handled in between, since every input is queued
         Fw::Success upstreamStatus = status;
         this->comStatusOut_out(0, upstreamStatus);
         this->completeFrame(status, ComFlowSplitter_ModeChangeTrigger::FRAME_COMPLETE);
@@ -443,6 +509,7 @@ void ComFlowSplitter ::expireTimeout(U32 ticks) {
     FW_ASSERT((pacer >= 0) && (pacer < NUM_OUTPUTS), static_cast<FwAssertArgType>(pacer));
     this->log_WARNING_HI_StatusTimeout(pacer, ticks);
     this->m_states[pacer] = ComFlowSplitter_OutputState::TIMED_OUT;
+    // FAILURE goes before completeFrame(), which may send the recovery SUCCESS
     Fw::Success failure = Fw::Success::FAILURE;
     this->comStatusOut_out(0, failure);
     this->completeFrame(Fw::Success::FAILURE, ComFlowSplitter_ModeChangeTrigger::STATUS_TIMEOUT);
@@ -454,9 +521,23 @@ void ComFlowSplitter ::unexpectedStatus(FwIndexType outputNum, Fw::Success::T st
     this->log_WARNING_LO_UnexpectedStatus(outputNum, status, this->m_states[outputNum]);
 }
 
-void ComFlowSplitter ::resetTimeoutIfIdle() {
+void ComFlowSplitter ::resetTimeoutUnlessCounting() {
     if (!this->timeoutCounting()) {
         this->m_timeoutTicks = 0;
+    }
+}
+
+void ComFlowSplitter ::checkReturnOverdue(U32 timeoutTicks) {
+    if ((this->m_flow != FlowState::OUT) || this->m_pacerReturned || (timeoutTicks == 0)) {
+        this->m_returnTicks = 0;
+        return;
+    }
+    if (this->m_returnTicks < std::numeric_limits<U32>::max()) {
+        this->m_returnTicks++;
+    }
+    if ((this->m_returnTicks >= timeoutTicks) && !this->m_returnOverdue) {
+        this->m_returnOverdue = true;
+        this->log_WARNING_HI_ReturnOverdue(this->m_pacer, timeoutTicks);
     }
 }
 

@@ -29,6 +29,9 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
     //! Smallest queue depth configure() accepts (Svc.ComFlowSplitter.MinQueueDepth)
     static constexpr FwSizeType MIN_QUEUE_DEPTH = static_cast<FwSizeType>(ComFlowSplitter_MinQueueDepth);
 
+    //! Most statuses queued for one output (Svc.ComFlowSplitter.MaxQueuedStatuses)
+    static constexpr U32 MAX_QUEUED_STATUSES = static_cast<U32>(ComFlowSplitter_MaxQueuedStatuses);
+
   private:
     //! Where the frame received on dataIn is
     enum class FlowState : U8 {
@@ -56,9 +59,10 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
     ComFlowSplitter& operator=(ComFlowSplitter&&) = delete;
 
     //! Store the mode table and the initial mode. Call once, after the ports are connected and
-    //! the queue is created. Asserts unless each row has exactly one PACING output, the initial
-    //! mode is a ComFlowMode constant, the queue holds MIN_QUEUE_DEPTH messages, and each
-    //! required port is connected (SDD Table 4)
+    //! the queue is created (not in a configComponents phase, which runs before the connections).
+    //! Asserts unless each row has exactly one PACING output, the ComFlowMode values are 0 to
+    //! NUM_MODES - 1, the initial mode is a ComFlowMode constant, the queue holds MIN_QUEUE_DEPTH
+    //! messages, and each required port is connected (SDD Table 4)
     void configure(const ComFlowSplitter_ModeTable& table,             //!< The role of each output in each mode
                    const ComFlowSplitterCfg::ComFlowMode& initialMode  //!< The mode in effect at start-up
     );
@@ -84,7 +88,8 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
 
     //! Handler implementation for outComStatusIn
     //!
-    //! The adapter's comStatusOut. A status that overflows the queue is dropped and counted
+    //! The adapter's comStatusOut. A status beyond MAX_QUEUED_STATUSES queued for its output is
+    //! dropped and counted
     void outComStatusIn_handler(FwIndexType portNum,    //!< The port number
                                 Fw::Success& condition  //!< Condition success/failure
                                 ) override;
@@ -108,14 +113,12 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
                          U32 context           //!< The call order
                          ) override;
 
-    //! Overflow hook for outComStatusIn: counts the dropped status
-    void outComStatusIn_overflowHook(FwIndexType portNum,    //!< The port number
-                                     Fw::Success& condition  //!< Condition success/failure
-                                     ) override;
-
     // ----------------------------------------------------------------------
     // Handler implementations for internal interfaces
     // ----------------------------------------------------------------------
+
+    //! Performs the outComStatusIn work on the component thread
+    void statusInternal_internalInterfaceHandler(FwIndexType outputNum, const Fw::Success& status) override;
 
     //! Performs the flushIn work on the component thread
     void flushInternal_internalInterfaceHandler(FwIndexType outputNum) override;
@@ -125,6 +128,22 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
 
     //! Applies the last commanded mode on the component thread
     void setModeInternal_internalInterfaceHandler() override;
+
+    // ----------------------------------------------------------------------
+    // Overflow hooks for internal interfaces: each runs in the caller's thread on a full queue
+    // ----------------------------------------------------------------------
+
+    //! Counts the dropped status
+    void statusInternal_overflowHook(FwIndexType outputNum, const Fw::Success& status) override;
+
+    //! Clears the queued flag; the calls stay counted for the next flushIn
+    void flushInternal_overflowHook(FwIndexType outputNum) override;
+
+    //! Clears the queued flag; the next schedIn queues again
+    void schedInternal_overflowHook() override;
+
+    //! Clears the queued flag and marks the SET_MODE in progress as not queued
+    void setModeInternal_overflowHook() override;
 
     // ----------------------------------------------------------------------
     // Handler implementations for commands
@@ -182,7 +201,10 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
     void unexpectedStatus(FwIndexType outputNum, Fw::Success::T status);
 
     //! Reset the timeout tick count when SDD Table 5 no longer holds
-    void resetTimeoutIfIdle();
+    void resetTimeoutUnlessCounting();
+
+    //! Count a tick toward ReturnOverdue while the PACING output has not returned the frame out
+    void checkReturnOverdue(U32 timeoutTicks);
 
     //! Write the telemetry channels (each is written on change)
     void writeTelemetry();
@@ -235,6 +257,12 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
     //! Ticks counted toward STATUS_TIMEOUT_TICKS
     U32 m_timeoutTicks;
 
+    //! Ticks the frame out has waited for its return
+    U32 m_returnTicks;
+
+    //! ReturnOverdue was emitted for the frame out
+    bool m_returnOverdue;
+
     // ----------------------------------------------------------------------
     // Member variables: outputs (component thread only)
     // ----------------------------------------------------------------------
@@ -286,8 +314,15 @@ class ComFlowSplitter final : public ComFlowSplitterComponentBase {
     //! flushIn calls from output i not yet handled on the thread
     std::atomic<U32> m_flushCalls[NUM_OUTPUTS];
 
-    //! Statuses dropped by the outComStatusIn overflow hook
+    //! Statuses from output i queued and not yet handled on the thread
+    std::atomic<U32> m_statusesQueued[NUM_OUTPUTS];
+
+    //! Statuses dropped: over MAX_QUEUED_STATUSES, or by the statusInternal overflow hook
     std::atomic<U32> m_statusesDropped;
+
+    //! The setModeInternal invoke of the SET_MODE in progress found the queue full. One flag for
+    //! all callers: SET_MODE runs on the one command dispatcher thread
+    std::atomic<bool> m_setModeOverflow;
 };
 
 }  // namespace Svc

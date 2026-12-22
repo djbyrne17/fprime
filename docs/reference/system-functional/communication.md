@@ -13,6 +13,7 @@
 - [F Prime ComRetry SDD](https://github.com/nasa/fprime/blob/devel/Svc/ComRetry/docs/sdd.md)
 - [F Prime ComSplitter](https://github.com/nasa/fprime/blob/devel/Svc/ComSplitter/ComSplitter.fpp)
 - [F Prime ComAggregator SDD](https://github.com/nasa/fprime/blob/devel/Svc/ComAggregator/docs/sdd.md)
+- [F Prime ComFlowSplitter SDD](https://github.com/nasa/fprime/blob/devel/Svc/ComFlowSplitter/docs/sdd.md)
 - [F Prime ComLogger](https://github.com/nasa/fprime/blob/devel/Svc/ComLogger/docs/sdd.md)
 - [F Prime ComLoggerDp](https://github.com/nasa/fprime/blob/devel/Svc/ComLoggerDp/docs/sdd.md)
 - [F Prime CmdSplitter SDD](https://github.com/nasa/fprime/blob/devel/Svc/CmdSplitter/docs/sdd.md)
@@ -78,6 +79,7 @@ There are two alternatives for logging downlink packets. This allows offline sto
 - [CmdSplitter](https://github.com/nasa/fprime/blob/devel/Svc/CmdSplitter/docs/sdd.md) — Duplicates incoming command buffers to multiple outputs, enabling redundant command processing paths.
 - [ComSplitter](https://github.com/nasa/fprime/blob/devel/Svc/ComSplitter/ComSplitter.fpp) — Distributes outgoing communication buffers to multiple output ports.
 - [ComAggregator](https://github.com/nasa/fprime/blob/devel/Svc/ComAggregator/docs/sdd.md) — Merges data from multiple input sources into a single output stream.
+- [ComFlowSplitter](https://github.com/nasa/fprime/blob/devel/Svc/ComFlowSplitter/docs/sdd.md) - Sends one framed stream to several communication adapters. A commanded mode selects the adapter that paces the stream and the best-effort adapters that get copies.
 
 ### CCSDS Protocol Support
 

@@ -174,7 +174,7 @@ void ComFlowSplitterTester::Adapter__Spurious__action() {
     this->dispatchAll();
     ASSERT_EQ(this->component.m_unexpectedStatuses[outputNum], before + 1);
     ASSERT_EQ(this->stateOf(outputNum), state);
-    this->assertUpstream(nullptr, 0);
+    this->assertNoUpstream();
     this->checkInvariants();
 }
 

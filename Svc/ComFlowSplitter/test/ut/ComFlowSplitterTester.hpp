@@ -57,10 +57,11 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     enum class OutputKind : U8 {
         SYNC,        //!< ComStub with a synchronous driver: returns and sends its status inside the send
         ASYNC,       //!< Returns and sends its status later, when the test says so
-        RETURN_NOW,  //!< Returns inside the send and sends its status later, as ArkeMgr does
+        RETURN_NOW,  //!< Returns inside the send and sends its status later (it frees the buffer first)
     };
 
-    //! Number of OutputKind values
+    //! Number of OutputKind values. Keep it, the from_outDataOut_handler switch and the TestMain
+    //! Values list in step with OutputKind
     static constexpr U8 NUM_KINDS = 3;
 
     //! How the tester's copy pool answers the next allocations
@@ -154,7 +155,9 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     void timeoutCountResets();
     void timeoutExpires();
     void lateStatusAfterTimeout(Fw::Success::T late);
+    void lateSuccessPacesAgain(bool frameHeld);
     void missingReturnNeverTimesOut();
+    void fullQueueNoAssert();
     void flushFromPacing();
     void flushFromOthers();
     void telemetryCounts();
@@ -209,6 +212,9 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     //! Records StatusTimeout for the shadow of the old PACING output
     void logIn_WARNING_HI_StatusTimeout(FwIndexType outputNum, U32 ticks) override;
 
+    //! Records ReturnOverdue for the shadow of the frame out
+    void logIn_WARNING_HI_ReturnOverdue(FwIndexType outputNum, U32 ticks) override;
+
     // ----------------------------------------------------------------------
     // Helper functions: setup
     // ----------------------------------------------------------------------
@@ -222,19 +228,23 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     //! Connect every port except those in `unconnected`
     void connectPortsExcept(const Unconnected& unconnected);
 
-    //! The table of the tests. Output 3 is never PACING; MODE_1 and MODE_3 share PACING output 1
+    //! The table of the directed tests. Output 3 is never PACING; MODE_1 and MODE_3 share PACING
+    //! output 1. The randomized test draws its own table (randomSetUp)
     static ComFlowSplitter_ModeTable testTable();
 
-    //! The PACING output of `mode` in testTable()
-    static FwIndexType pacerOf(ComFlowSplitterCfg::ComFlowMode::T mode);
+    //! The PACING output of `mode` in m_table
+    FwIndexType pacerOf(ComFlowSplitterCfg::ComFlowMode::T mode) const;
 
-    //! The role of output `outputNum` in `mode` in testTable()
-    static ComFlowSplitter_OutputRole::T roleOf(ComFlowSplitterCfg::ComFlowMode::T mode, FwIndexType outputNum);
+    //! The role of output `outputNum` in `mode` in m_table
+    ComFlowSplitter_OutputRole::T roleOf(ComFlowSplitterCfg::ComFlowMode::T mode, FwIndexType outputNum) const;
+
+    //! A fresh tester with `unconnected` dies in configure()
+    static void assertConfigureDies(const Unconnected& unconnected);
 
     //! Death-test pattern for an assert in ComFlowSplitter.cpp
     static Fw::String assertPattern();
 
-    //! Configure the component with testTable() and `mode`, and record it in the shadow
+    //! Configure the component with m_table and `mode`, and record it in the shadow
     void configure(ComFlowSplitterCfg::ComFlowMode::T mode);
 
     //! Configure with `mode`, then startAll()
@@ -301,6 +311,9 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     //! Invoke schedIn `count` times, dispatching each
     void tick(U32 count = 1);
 
+    //! A frame out on RETURN_NOW output 0, returned, with MODE_1 pending: SDD Table 5 holds
+    void startTimeoutWait(U32 ticks);
+
     // ----------------------------------------------------------------------
     // Helper functions: checks
     // ----------------------------------------------------------------------
@@ -314,8 +327,17 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     //! Number of frames and copies output `outputNum` received
     U32 received(FwIndexType outputNum) const;
 
-    //! The upstream calls seen since the last clearUpstream()
-    void assertUpstream(const UpstreamCall* calls, FwSizeType count) const;
+    //! The upstream calls seen since the last clearUpstream() are `calls`
+    template <FwSizeType N>
+    void assertUpstream(const UpstreamCall (&calls)[N]) const {
+        this->assertUpstreamCalls(calls, N);
+    }
+
+    //! No upstream call since the last clearUpstream()
+    void assertNoUpstream() const;
+
+    //! The upstream calls seen since the last clearUpstream() are the `count` entries of `calls`
+    void assertUpstreamCalls(const UpstreamCall* calls, FwSizeType count) const;
 
     //! Forget the upstream calls seen
     void clearUpstream();
@@ -337,6 +359,14 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
 
     //! True while the shadow says the status timeout counts (SDD Table 5)
     bool shadowTimeoutCounts() const;
+
+    //! True while the shadow has a frame out: delivered, and its return or status still to come
+    bool shadowFrameOut() const;
+
+  public:
+    //! After the rule-based run: the run reached frames, mode changes and, when a PACING output
+    //! can keep a frame out, status timeouts
+    void checkRunReach() const;
 
   private:
     // ----------------------------------------------------------------------
@@ -385,6 +415,9 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     //! The context sent upstream
     ComCfg::FrameContext m_frameContext;
 
+    //! The mode table the component is configured with
+    ComFlowSplitter_ModeTable m_table;
+
     //! The copy pool
     U8 m_pool[POOL_BUFFERS][POOL_BUFFER_SIZE] = {};
 
@@ -410,10 +443,10 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
     bool m_canSend = false;
 
     //! Upstream has a frame out that is not returned
-    bool m_frameOut = false;
+    bool m_frameUnreturned = false;
 
     //! Upstream had its frame returned and waits for its status
-    bool m_awaitStatus = false;
+    bool m_upstreamAwaitsStatus = false;
 
     //! The frame out was delivered to an output
     bool m_frameDelivered = false;
@@ -447,6 +480,21 @@ class ComFlowSplitterTester final : public ComFlowSplitterGTestBase {
 
     //! StatusTimeout events seen
     U32 m_timeouts = 0;
+
+    //! Shadow count of ticks the frame out waited for its return
+    U32 m_shadowReturnTicks = 0;
+
+    //! ReturnOverdue was seen for the frame out
+    bool m_shadowOverdue = false;
+
+    //! ReturnOverdue events seen
+    U32 m_returnOverdues = 0;
+
+    //! Frames delivered to an output
+    U32 m_framesDelivered = 0;
+
+    //! ModeChanged events seen, by trigger
+    U32 m_modeChanges[ComFlowSplitter_ModeChangeTrigger::NUM_CONSTANTS] = {};
 
     //! The command sequence number of the next command
     U32 m_cmdSeq = 0;
